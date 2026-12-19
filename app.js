@@ -30,6 +30,7 @@ const drugsRoutes = require("./routes/drugsRoutes");
 const stockMovementsRoutes = require("./routes/stockMovementsRoutes");
 const transfersRoutes = require("./routes/transfersRoutes");
 const needsRoutes = require("./routes/needsRoutes");
+const protocolsRoutes = require("./routes/protocolsRoutes");
 const statsRoutes = require("./routes/statsRoutes");
 app.use("/api/users", usersRoutes);
 app.use("/api/hospitals", hospitalsRoutes);
@@ -39,6 +40,7 @@ app.use("/api/drugs", drugsRoutes);
 app.use("/api/stock-movements", stockMovementsRoutes);
 app.use("/api/transfers", transfersRoutes);
 app.use("/api/needs", needsRoutes);
+app.use("/api/protocols", protocolsRoutes);
 app.use("/api/stats", statsRoutes);
 
 // Global error handler   
