@@ -22,6 +22,12 @@ const lotSchema = new mongoose.Schema(
       required: [true, "Quantity is required"],
       min: [0, "Quantity cannot be negative"],
     },
+    // User-defined level at which an "almost out" alert is raised.
+    minQuantity: {
+      type: Number,
+      min: [0, "Minimum quantity cannot be negative"],
+      default: 10,
+    },
     expiryDate: {
       type: Date,
       required: [true, "Expiry date is required"],

@@ -29,22 +29,32 @@ const coverageDays = (quantity, expiryDate, monthlyConsumption, now = new Date()
   return Math.floor((usableQuantity(quantity, expiryDate, now) * 30) / monthly);
 };
 
-const getLotStates = ({ quantity, expiryDate, monthlyConsumption }, now = new Date()) => {
+// The level set when the lot was created. Lots saved before this field existed
+// get the default of 10.
+const resolveMinimum = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : 10;
+};
+
+const getLotStates = ({ quantity, expiryDate, monthlyConsumption, minQuantity }, now = new Date()) => {
   const daysLeft = daysUntil(expiryDate, now);
   const usable = usableQuantity(quantity, expiryDate, now);
   const coverage = coverageDays(quantity, expiryDate, monthlyConsumption, now);
+  const minimum = resolveMinimum(minQuantity);
+  const underMinimum = usable > 0 && usable <= minimum;
   const states = [];
 
   if (!usable || (coverage !== null && coverage < 10)) {
     states.push("Rupture imminente");
-  }
-  if (coverage !== null && coverage >= 10 && coverage < 30) {
+  } else if (underMinimum || (coverage !== null && coverage < 30)) {
+    // Reaching the user-defined minimum is "almost out", even when the
+    // coverage estimate is still comfortable (low monthly consumption).
     states.push("Stock faible");
   }
   if (daysLeft !== null && daysLeft <= 30) {
     states.push("Péremption proche");
   }
-  if (coverage !== null && coverage > 90 && daysLeft !== null && daysLeft > 30) {
+  if (!underMinimum && coverage !== null && coverage > 90 && daysLeft !== null && daysLeft > 30) {
     states.push("Excédentaire");
   }
   if (states.length === 0) {
@@ -54,8 +64,8 @@ const getLotStates = ({ quantity, expiryDate, monthlyConsumption }, now = new Da
   return states;
 };
 
-const surplusQuantity = ({ quantity, expiryDate, monthlyConsumption }, now = new Date()) => {
-  const states = getLotStates({ quantity, expiryDate, monthlyConsumption }, now);
+const surplusQuantity = ({ quantity, expiryDate, monthlyConsumption, minQuantity }, now = new Date()) => {
+  const states = getLotStates({ quantity, expiryDate, monthlyConsumption, minQuantity }, now);
   if (!states.includes("Excédentaire")) return 0;
   const monthly = Number(monthlyConsumption);
   if (!Number.isFinite(monthly) || monthly <= 0) return 0;
@@ -68,6 +78,7 @@ module.exports = {
   daysUntil,
   usableQuantity,
   coverageDays,
+  resolveMinimum,
   getLotStates,
   surplusQuantity,
 };

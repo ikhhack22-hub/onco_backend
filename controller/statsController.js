@@ -7,6 +7,7 @@ const {
   coverageDays,
   usableQuantity,
   surplusQuantity,
+  resolveMinimum,
 } = require("../utils/stats/stockStatus");
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
@@ -76,6 +77,7 @@ const loadLotsWithMonthlyConsumption = async (filter = {}) => {
       quantity: lot.quantity,
       expiryDate: lot.expiryDate,
       monthlyConsumption,
+      minQuantity: lot.minQuantity,
     });
 
     return {
@@ -83,7 +85,7 @@ const loadLotsWithMonthlyConsumption = async (filter = {}) => {
       monthlyConsumption,
       usableQuantity: usableQuantity(lot.quantity, lot.expiryDate),
       coverageDays: coverageDays(lot.quantity, lot.expiryDate, monthlyConsumption),
-      surplusQuantity: surplusQuantity({ quantity: lot.quantity, expiryDate: lot.expiryDate, monthlyConsumption }),
+      surplusQuantity: surplusQuantity({ quantity: lot.quantity, expiryDate: lot.expiryDate, monthlyConsumption, minQuantity: lot.minQuantity }),
       states,
     };
   });
@@ -96,6 +98,11 @@ const buildAlertDetail = (lot) => {
   if (states.includes("Péremption proche")) {
     const daysLeft = Math.floor((new Date(lot.expiryDate).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / (24*60*60*1000));
     return daysLeft < 0 ? `Échu le ${new Date(lot.expiryDate).toISOString().slice(0, 10)}` : `Péremption le ${new Date(lot.expiryDate).toISOString().slice(0, 10)}`;
+  }
+  if (lot.usableQuantity === 0) return "Aucune unité utilisable";
+  const minimum = resolveMinimum(lot.minQuantity);
+  if (lot.usableQuantity <= minimum) {
+    return `${lot.usableQuantity} ${lot.usableQuantity === 1 ? "unité" : "unités"} sur ${minimum} — seuil d’alerte atteint`;
   }
   if (lot.coverageDays === null) return "Aucune unité utilisable";
   return `${lot.coverageDays} j de couverture`;

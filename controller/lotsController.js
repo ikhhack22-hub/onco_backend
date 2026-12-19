@@ -62,7 +62,7 @@ exports.createLot = async (req, res, next) => {
     const permErr = assertCanManage(req);
     if (permErr) return res.status(permErr.status).json({ status: "fail", message: permErr.message });
 
-    let { drug, hospital, batchNumber, quantity, expiryDate } = req.body;
+    let { drug, hospital, batchNumber, quantity, expiryDate, minQuantity } = req.body;
 
     // Force pharmacist to their assigned hospital
     if (req.user.role === "pharmacien") {
@@ -84,8 +84,15 @@ exports.createLot = async (req, res, next) => {
     if (scope.error) return res.status(scope.error.status).json({ status: "fail", message: scope.error.message });
 
     const qty = Number(quantity);
-    if (Number.isNaN(qty) || qty < 0) {
+    if (!Number.isFinite(qty) || qty < 0) {
       return res.status(400).json({ status: "fail", message: "Quantity must be a number >= 0." });
+    }
+
+    const minimum = minQuantity === undefined || minQuantity === null || minQuantity === ""
+      ? 10
+      : Number(minQuantity);
+    if (!Number.isFinite(minimum) || minimum < 0) {
+      return res.status(400).json({ status: "fail", message: "Minimum quantity must be a number >= 0." });
     }
 
     const parsedExpiry = parseExpiryDate(expiryDate);
@@ -113,6 +120,7 @@ exports.createLot = async (req, res, next) => {
       hospital,
       batchNumber: batchNumber.trim(),
       quantity: qty,
+      minQuantity: minimum,
       expiryDate: parsedExpiry,
     });
 
@@ -229,10 +237,20 @@ exports.updateLot = async (req, res, next) => {
 
     if (req.body.quantity !== undefined) {
       const qty = Number(req.body.quantity);
-      if (Number.isNaN(qty) || qty < 0) {
+      if (!Number.isFinite(qty) || qty < 0) {
         return res.status(400).json({ status: "fail", message: "Quantity must be a number >= 0." });
       }
       updates.quantity = qty;
+    }
+
+    if (req.body.minQuantity !== undefined) {
+      const minimum = req.body.minQuantity === null || req.body.minQuantity === ""
+        ? 10
+        : Number(req.body.minQuantity);
+      if (!Number.isFinite(minimum) || minimum < 0) {
+        return res.status(400).json({ status: "fail", message: "Minimum quantity must be a number >= 0." });
+      }
+      updates.minQuantity = minimum;
     }
 
     if (req.body.expiryDate !== undefined) {

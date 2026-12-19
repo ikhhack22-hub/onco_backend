@@ -38,12 +38,24 @@ const validQuantity = (required) => (field) => {
   });
 };
 
+const validMinQuantity = (field) => body(field)
+  .optional()
+  .custom((value) => {
+    if (value === null || value === "") return true;
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0) {
+      throw new Error("Minimum quantity must be a number >= 0.");
+    }
+    return true;
+  });
+
 exports.createLotValidator = [
   body("drug").notEmpty().withMessage("Drug is required").isMongoId()
     .withMessage("Drug must be a valid ID."),
   hospitalForCreate("hospital"),
   body("batchNumber").trim().notEmpty().withMessage("Batch number is required"),
   validQuantity(true)("quantity"),
+  validMinQuantity("minQuantity"),
   validExpiryDate(true)("expiryDate"),
   validatorMiddleware,
 ];
@@ -55,6 +67,7 @@ exports.updateLotValidator = [
   ),
   body("batchNumber").optional().trim().notEmpty().withMessage("Batch number cannot be empty"),
   validQuantity(false)("quantity"),
+  validMinQuantity("minQuantity"),
   validExpiryDate(false)("expiryDate"),
   validatorMiddleware,
 ];
