@@ -14,13 +14,15 @@ const validatorMiddleware = (req, res, next) => {
 
 const isMongoIdValue = (value) => mongoose.isValidObjectId(value);
 
-// Pharmacists get their hospital from req.user in the controllers, so hospital
-// may be omitted for them. Admin must always provide a valid hospital ID.
+// Own-stock roles (pharmacien, pch) get their hospital/depot from req.user in
+// the controllers, so hospital may be omitted for them. Admin must always
+// provide a valid hospital ID.
+const OWN_STOCK_ROLES = ["pharmacien", "pch"];
 const hospitalForCreate = (field = "hospital") =>
   body(field).custom((value, { req }) => {
     const missing = value === undefined || value === null || value === "";
     if (missing) {
-      if (req.user && req.user.role === "pharmacien") return true;
+      if (req.user && OWN_STOCK_ROLES.includes(req.user.role)) return true;
       throw new Error("Hospital is required.");
     }
     if (!isMongoIdValue(value)) {

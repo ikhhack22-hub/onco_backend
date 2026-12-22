@@ -5,12 +5,14 @@ const {
   getNeed,
   transmitNeed,
   planNeed,
+  fulfillNeed,
 } = require("../controller/needsController");
 const {
   createNeedValidator,
   getNeedsValidator,
   needIdValidator,
   planNeedValidator,
+  fulfillNeedValidator,
 } = require("../utils/validator/needsValidator");
 const { protect, restrictTo } = require("../middleware/auth");
 
@@ -39,6 +41,13 @@ router.patch(
   restrictTo("admin", "pch"),
   planNeedValidator,
   planNeed
+);
+
+router.patch(
+  "/:id/fulfill",
+  restrictTo("admin", "pharmacien"),
+  fulfillNeedValidator,
+  fulfillNeed
 );
 
 module.exports = router;

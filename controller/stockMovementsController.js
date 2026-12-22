@@ -3,51 +3,17 @@ const StockMovement = require("../models/stockMovementModel");
 const Lot = require("../models/lotsModel");
 const Drug = require("../models/drugsModel");
 const Hospital = require("../models/hospitalsModel");
+const {
+  OWN_STOCK_ROLES,
+  getOwnHospitalId,
+  missingOwnHospitalMessage,
+  resolveHospitalScope,
+  assertCanManage,
+  requireOwnHospital,
+  forceOwnHospital,
+} = require("../utils/stockScope");
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
-
-const getOwnHospitalId = (req) => {
-  const h = req.user && req.user.hospital;
-  if (!h) return null;
-  return h._id ? h._id.toString() : h.toString();
-};
-
-const NATIONAL_READ_ROLES = ["admin", "administration", "pch"];
-
-const resolveHospitalScope = (req, requestedHospital) => {
-  if (req.user.role === "pharmacien") {
-    const own = getOwnHospitalId(req);
-    if (!own) {
-      return { error: { status: 403, message: "Pharmacist has no assigned hospital." } };
-    }
-    if (requestedHospital && requestedHospital.toString() !== own) {
-      return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
-    }
-    return { hospital: own };
-  }
-
-  if (req.user.role === "oncologue") {
-    const own = getOwnHospitalId(req);
-    if (own) {
-      if (requestedHospital && requestedHospital.toString() !== own) {
-        return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
-      }
-      return { hospital: own };
-    }
-    return { hospital: requestedHospital || null };
-  }
-
-  if (NATIONAL_READ_ROLES.includes(req.user.role)) {
-    return { hospital: requestedHospital || null };
-  }
-
-  return { error: { status: 403, message: "Access denied." } };
-};
-
-const assertCanManage = (req) => {
-  if (["admin", "pharmacien"].includes(req.user.role)) return null;
-  return { status: 403, message: "You do not have permission to perform this action." };
-};
 
 const parseDate = (value) => {
   const d = new Date(value);
@@ -57,18 +23,18 @@ const parseDate = (value) => {
 
 // @desc    Create stock movement (applies to lot quantity)
 // @route   POST /api/stock-movements
-// @access  Admin, Pharmacien (own hospital)
+// @access  Admin, Pharmacien (own hospital), PCH (central depot)
 exports.createStockMovement = async (req, res, next) => {
   try {
     const permErr = assertCanManage(req);
     if (permErr) return res.status(permErr.status).json({ status: "fail", message: permErr.message });
+    const ownErr = requireOwnHospital(req);
+    if (ownErr) return res.status(ownErr.status).json({ status: "fail", message: ownErr.message });
 
     let { drug, hospital, lot, type, quantity, actualQuantity, reason, movementDate } = req.body;
 
-    // Pharmacist hospital is forced from authenticated user (never trusted from body)
-    if (req.user.role === "pharmacien") {
-      hospital = getOwnHospitalId(req);
-    }
+    // Own-stock roles are forced from the authenticated user (never trusted from body)
+    hospital = forceOwnHospital(req, hospital);
 
     if (!drug || !hospital || !lot || !type) {
       return res.status(400).json({
@@ -136,12 +102,18 @@ exports.createStockMovement = async (req, res, next) => {
       });
     }
 
-    if (req.user.role === "pharmacien") {
+    if (OWN_STOCK_ROLES.includes(req.user.role)) {
       const own = getOwnHospitalId(req);
-      if (!own || lotDoc.hospital.toString() !== own) {
+      if (!own) {
         return res.status(403).json({
           status: "fail",
-          message: "Access denied: you can only manage lots belonging to your assigned hospital.",
+          message: missingOwnHospitalMessage(req.user.role),
+        });
+      }
+      if (lotDoc.hospital.toString() !== own) {
+        return res.status(403).json({
+          status: "fail",
+          message: "Access denied: you can only manage lots belonging to your own stock.",
         });
       }
     }
@@ -255,7 +227,7 @@ exports.createStockMovement = async (req, res, next) => {
 
 // @desc    Get all stock movements
 // @route   GET /api/stock-movements
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getStockMovements = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -298,7 +270,7 @@ exports.getStockMovements = async (req, res, next) => {
 
 // @desc    Get one stock movement
 // @route   GET /api/stock-movements/:id
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getStockMovement = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) {

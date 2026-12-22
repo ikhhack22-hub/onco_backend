@@ -3,56 +3,14 @@ const Stock = require("../models/stocksModel");
 const Lot = require("../models/lotsModel");
 const Drug = require("../models/drugsModel");
 const Hospital = require("../models/hospitalsModel");
+const {
+  resolveHospitalScope,
+  assertCanManage,
+  requireOwnHospital,
+  forceOwnHospital,
+} = require("../utils/stockScope");
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
-
-const getOwnHospitalId = (req) => {
-  const h = req.user && req.user.hospital;
-  if (!h) return null;
-  return h._id ? h._id.toString() : h.toString();
-};
-
-// Roles that can read across all hospitals (national scope)
-const NATIONAL_READ_ROLES = ["admin", "administration", "pch"];
-
-const resolveHospitalScope = (req, requestedHospital) => {
-  // Pharmacien is strictly scoped to assigned hospital
-  if (req.user.role === "pharmacien") {
-    const own = getOwnHospitalId(req);
-    if (!own) {
-      return { error: { status: 403, message: "Pharmacist has no assigned hospital." } };
-    }
-    if (requestedHospital && requestedHospital.toString() !== own) {
-      return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
-    }
-    return { hospital: own };
-  }
-
-  // Oncologue: scoped to assigned hospital when available (relevant stock info)
-  if (req.user.role === "oncologue") {
-    const own = getOwnHospitalId(req);
-    if (own) {
-      if (requestedHospital && requestedHospital.toString() !== own) {
-        return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
-      }
-      return { hospital: own };
-    }
-    // no assigned hospital -> read-only but no scope restriction
-    return { hospital: requestedHospital || null };
-  }
-
-  // Admin / administration / pch: national scope (can filter by hospital if provided)
-  if (NATIONAL_READ_ROLES.includes(req.user.role)) {
-    return { hospital: requestedHospital || null };
-  }
-
-  return { error: { status: 403, message: "Access denied." } };
-};
-
-const assertCanManage = (req) => {
-  if (["admin", "pharmacien"].includes(req.user.role)) return null;
-  return { status: 403, message: "You do not have permission to perform this action." };
-};
 
 const computeTotalQuantity = async (drugId, hospitalId) => {
   const result = await Lot.aggregate([
@@ -118,18 +76,18 @@ const withTotalQuantityMany = async (stocks) => {
 
 // @desc    Create stock record
 // @route   POST /api/stocks
-// @access  Admin, Pharmacien (own hospital)
+// @access  Admin, Pharmacien (own hospital), PCH (central depot)
 exports.createStock = async (req, res, next) => {
   try {
     const permErr = assertCanManage(req);
     if (permErr) return res.status(permErr.status).json({ status: "fail", message: permErr.message });
+    const ownErr = requireOwnHospital(req);
+    if (ownErr) return res.status(ownErr.status).json({ status: "fail", message: ownErr.message });
 
     let { drug, hospital, monthlyConsumption } = req.body;
 
-    // Force pharmacist to their assigned hospital
-    if (req.user.role === "pharmacien") {
-      hospital = getOwnHospitalId(req);
-    }
+    // Force own-stock roles to their assigned hospital / central depot
+    hospital = forceOwnHospital(req, hospital);
 
     if (!drug || !hospital) {
       return res.status(400).json({ status: "fail", message: "Drug and hospital are required." });
@@ -173,7 +131,7 @@ exports.createStock = async (req, res, next) => {
 
 // @desc    Get all stock records
 // @route   GET /api/stocks
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getStocks = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -204,7 +162,7 @@ exports.getStocks = async (req, res, next) => {
 
 // @desc    Get one stock record
 // @route   GET /api/stocks/:id
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getStock = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) {
@@ -226,7 +184,7 @@ exports.getStock = async (req, res, next) => {
 
 // @desc    Update stock record (monthly consumption)
 // @route   PATCH /api/stocks/:id
-// @access  Admin, Pharmacien (own hospital)
+// @access  Admin, Pharmacien (own hospital), PCH (central depot)
 exports.updateStock = async (req, res, next) => {
   try {
     const permErr = assertCanManage(req);
@@ -277,7 +235,7 @@ exports.updateStock = async (req, res, next) => {
 
 // @desc    Delete stock record
 // @route   DELETE /api/stocks/:id
-// @access  Admin, Pharmacien (own hospital)
+// @access  Admin, Pharmacien (own hospital), PCH (central depot)
 exports.deleteStock = async (req, res, next) => {
   try {
     const permErr = assertCanManage(req);

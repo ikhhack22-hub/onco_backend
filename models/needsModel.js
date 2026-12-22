@@ -43,7 +43,7 @@ const needSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["Déclaré", "Transmis à la PCH", "Planifié"],
+      enum: ["Déclaré", "Transmis à la PCH", "Planifié", "Livré"],
       default: "Déclaré",
     },
     plannedDate: {
@@ -71,6 +71,24 @@ const needSchema = new mongoose.Schema(
     },
     plannedAt: {
       type: Date,
+      default: null,
+    },
+    fulfilledBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    fulfilledAt: {
+      type: Date,
+      default: null,
+    },
+    fulfilledQuantity: {
+      type: Number,
+      default: null,
+    },
+    fulfilledLot: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Lot",
       default: null,
     },
   },

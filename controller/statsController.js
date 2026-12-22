@@ -9,46 +9,9 @@ const {
   surplusQuantity,
   resolveMinimum,
 } = require("../utils/stats/stockStatus");
+const { resolveHospitalScope } = require("../utils/stockScope");
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
-
-const getOwnHospitalId = (req) => {
-  const h = req.user && req.user.hospital;
-  if (!h) return null;
-  return h._id ? h._id.toString() : h.toString();
-};
-
-const NATIONAL_READ_ROLES = ["admin", "administration", "pch"];
-
-const resolveHospitalScope = (req, requestedHospital) => {
-  if (req.user.role === "pharmacien") {
-    const own = getOwnHospitalId(req);
-    if (!own) {
-      return { error: { status: 403, message: "Pharmacist has no assigned hospital." } };
-    }
-    if (requestedHospital && requestedHospital.toString() !== own) {
-      return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
-    }
-    return { hospital: own };
-  }
-
-  if (req.user.role === "oncologue") {
-    const own = getOwnHospitalId(req);
-    if (own) {
-      if (requestedHospital && requestedHospital.toString() !== own) {
-        return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
-      }
-      return { hospital: own };
-    }
-    return { hospital: requestedHospital || null };
-  }
-
-  if (NATIONAL_READ_ROLES.includes(req.user.role)) {
-    return { hospital: requestedHospital || null };
-  }
-
-  return { error: { status: 403, message: "Access denied." } };
-};
 
 const loadLotsWithMonthlyConsumption = async (filter = {}) => {
   const lots = await Lot.find(filter)
@@ -110,7 +73,7 @@ const buildAlertDetail = (lot) => {
 
 // @desc    Dashboard inventory metrics (cards)
 // @route   GET /api/stats/inventory-metrics
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getInventoryMetrics = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -171,7 +134,7 @@ exports.getInventoryMetrics = async (req, res, next) => {
 
 // @desc    Alerts list + summary
 // @route   GET /api/stats/alerts
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getAlerts = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -252,7 +215,7 @@ exports.getAlerts = async (req, res, next) => {
 
 // @desc    Consumption statistics grouped by drug / hospital / region
 // @route   GET /api/stats/consumption
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getConsumptionStats = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -377,7 +340,7 @@ exports.getConsumptionStats = async (req, res, next) => {
 
 // @desc    Forecast/projection statistics (monthly/annual needs + coverage estimate)
 // @route   GET /api/stats/forecasts
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getForecastStats = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -491,7 +454,7 @@ exports.getForecastStats = async (req, res, next) => {
 
 // @desc    Transfer statistics
 // @route   GET /api/stats/transfers
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getTransferStats = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;
@@ -567,7 +530,7 @@ exports.getTransferStats = async (req, res, next) => {
 
 // @desc    Per-hospital supervision statistics (admin/national view)
 // @route   GET /api/stats/hospital-supervision
-// @access  Admin, PCH, Administration (national); Oncologue/Pharmacien scoped
+// @access  Admin/Administration (national); Pharmacien/PCH/Oncologue scoped
 exports.getHospitalSupervision = async (req, res, next) => {
   try {
     const requestedHospital = req.query.hospital;

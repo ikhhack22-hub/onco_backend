@@ -2,6 +2,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const User = require("../models/usersModel");
 const factory = require("../utils/factoryHandler");
+const { ensurePchDepot } = require("../utils/pchDepot");
 
 const signToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, {
@@ -32,7 +33,7 @@ exports.login = async (req, res, next) => {
 
     const user = await User.findOne({ email })
       .select("+password")
-      .populate("hospital", "name city kind");
+      .populate("hospital", "name city kind isPchDepot");
     if (!user) {
       return res.status(401).json({
         status: "fail",
@@ -46,6 +47,15 @@ exports.login = async (req, res, next) => {
         status: "fail",
         message: "Incorrect email or password",
       });
+    }
+
+    // PCH users always own the central depot before returning the session user.
+    if (user.role === "pch") {
+      const depot = await ensurePchDepot();
+      if (!user.hospital || user.hospital._id.toString() !== depot._id.toString()) {
+        user.hospital = depot;
+        await user.save();
+      }
     }
 
     const token = signToken(user._id);
@@ -67,7 +77,7 @@ exports.login = async (req, res, next) => {
 // @access  Private
 exports.getMe = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id).populate("hospital", "name city kind");
+    const user = await User.findById(req.user._id).populate("hospital", "name city kind isPchDepot");
     res.status(200).json({
       status: "success",
       data: { user: safeUser(user) },
@@ -100,13 +110,18 @@ exports.createUser = async (req, res, next) => {
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
+    const finalRole = role || "pharmacien";
+
+    // PCH users always own the dedicated central depot, never a care facility.
+    const assignedHospital =
+      finalRole === "pch" ? (await ensurePchDepot())._id : (hospital || null);
 
     const user = await User.create({
       name,
       email,
       password: hashedPassword,
-      role,
-      hospital: hospital || null,
+      role: finalRole,
+      hospital: assignedHospital,
     });
 
     res.status(201).json({
@@ -126,7 +141,7 @@ exports.createUser = async (req, res, next) => {
 // Generic list with the existing populate/sort behavior.
 exports.getUsers = factory.getAll(User, {
   sort: "-createdAt",
-  populate: { path: "hospital", select: "name city kind" },
+  populate: { path: "hospital", select: "name city kind isPchDepot" },
 });
 
 // @desc    Get single user
@@ -134,7 +149,7 @@ exports.getUsers = factory.getAll(User, {
 // @access  Private/Admin
 exports.getUser = factory.getOne(User, {
   notFoundMessage: "User not found",
-  populate: { path: "hospital", select: "name city kind" },
+  populate: { path: "hospital", select: "name city kind isPchDepot" },
 });
 
 // @desc    Update user
@@ -143,12 +158,27 @@ exports.getUser = factory.getOne(User, {
 exports.updateUser = async (req, res, next) => {
   try {
     const { name, email, password, role, hospital } = req.body;
+    const existing = await User.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({
+        status: "fail",
+        message: "User not found",
+      });
+    }
+    const nextRole = role !== undefined ? role : existing.role;
     const updates = {};
 
     if (name !== undefined) updates.name = name;
     if (email !== undefined) updates.email = email;
     if (role !== undefined) updates.role = role;
-    if (hospital !== undefined) updates.hospital = hospital || null;
+    if (nextRole === "pch") {
+      updates.hospital = (await ensurePchDepot())._id;
+    } else if (hospital !== undefined) {
+      updates.hospital = hospital || null;
+    } else if (existing.role === "pch") {
+      // No longer PCH: detach from the central depot unless another hospital was given.
+      updates.hospital = null;
+    }
     if (password) {
       updates.password = await bcrypt.hash(password, 10);
     }
@@ -156,7 +186,7 @@ exports.updateUser = async (req, res, next) => {
     const user = await User.findByIdAndUpdate(req.params.id, updates, {
       returnDocument: 'after',
       runValidators: true,
-    }).populate("hospital", "name city kind");
+    }).populate("hospital", "name city kind isPchDepot");
 
     if (!user) {
       return res.status(404).json({

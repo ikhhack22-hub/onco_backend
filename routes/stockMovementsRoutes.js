@@ -18,7 +18,7 @@ router.use(protect);
 router
   .route("/")
   .get(restrictTo("admin", "pharmacien", "oncologue", "pch", "administration"), getStockMovementsValidator, getStockMovements)
-  .post(restrictTo("admin", "pharmacien"), createStockMovementValidator, createStockMovement);
+  .post(restrictTo("admin", "pharmacien", "pch"), createStockMovementValidator, createStockMovement);
 
 router
   .route("/:id")

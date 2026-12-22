@@ -17,9 +17,12 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Database connect
+// Database connect + provision the dedicated central PCH depot
 const DBconnection = require('./config/DBconfig')
-DBconnection();
+const { ensurePchDepot } = require('./utils/pchDepot')
+DBconnection()
+  .then(() => ensurePchDepot())
+  .catch((err) => console.error(`startup failed: ${err.message}`));
 
 // Routes
 const usersRoutes = require("./routes/usersRoutes");

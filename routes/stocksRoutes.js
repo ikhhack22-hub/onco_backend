@@ -21,12 +21,12 @@ router.use(protect);
 router
   .route("/")
   .get(restrictTo("admin", "pharmacien", "oncologue", "pch", "administration"), getStocksValidator, getStocks)
-  .post(restrictTo("admin", "pharmacien"), createStockValidator, createStock);
+  .post(restrictTo("admin", "pharmacien", "pch"), createStockValidator, createStock);
 
 router
   .route("/:id")
   .get(restrictTo("admin", "pharmacien", "oncologue", "pch", "administration"), stockIdValidator, getStock)
-  .patch(restrictTo("admin", "pharmacien"), updateStockValidator, updateStock)
-  .delete(restrictTo("admin", "pharmacien"), stockIdValidator, deleteStock);
+  .patch(restrictTo("admin", "pharmacien", "pch"), updateStockValidator, updateStock)
+  .delete(restrictTo("admin", "pharmacien", "pch"), stockIdValidator, deleteStock);
 
 module.exports = router;

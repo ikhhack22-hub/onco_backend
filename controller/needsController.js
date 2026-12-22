@@ -1,8 +1,23 @@
 const mongoose = require("mongoose");
 const Need = require("../models/needsModel");
 const Hospital = require("../models/hospitalsModel");
+const Drug = require("../models/drugsModel");
+const Lot = require("../models/lotsModel");
+const Stock = require("../models/stocksModel");
+const StockMovement = require("../models/stockMovementModel");
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
+
+const escapeRegex = (value) =>
+  String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const populateNeed = (query) =>
+  query
+    .populate("hospital")
+    .populate("createdBy", "name email role")
+    .populate("transmittedBy", "name email role")
+    .populate("plannedBy", "name email role")
+    .populate("fulfilledBy", "name email role");
 
 const getOwnHospitalId = (req) => {
   const h = req.user && req.user.hospital;
@@ -79,11 +94,7 @@ exports.createNeed = async (req, res, next) => {
       createdBy: req.user._id,
     });
 
-    const populated = await Need.findById(need._id)
-      .populate("hospital")
-      .populate("createdBy", "name email role")
-      .populate("transmittedBy", "name email role")
-      .populate("plannedBy", "name email role");
+    const populated = await populateNeed(Need.findById(need._id));
 
     res.status(201).json({ status: "success", data: populated });
   } catch (err) {
@@ -108,13 +119,7 @@ exports.getNeeds = async (req, res, next) => {
     if (scope.hospital) filter.hospital = scope.hospital;
     if (req.query.status) filter.status = req.query.status;
 
-    // Pharmacien/PCH business view: PCH sees transmitted/planned by default? No - keep explicit via query.
-    const needs = await Need.find(filter)
-      .populate("hospital")
-      .populate("createdBy", "name email role")
-      .populate("transmittedBy", "name email role")
-      .populate("plannedBy", "name email role")
-      .sort("-createdAt");
+    const needs = await populateNeed(Need.find(filter)).sort("-createdAt");
 
     res.status(200).json({ status: "success", results: needs.length, data: needs });
   } catch (err) {
@@ -131,11 +136,7 @@ exports.getNeed = async (req, res, next) => {
       return res.status(400).json({ status: "fail", message: "Invalid need ID." });
     }
 
-    const need = await Need.findById(req.params.id)
-      .populate("hospital")
-      .populate("createdBy", "name email role")
-      .populate("transmittedBy", "name email role")
-      .populate("plannedBy", "name email role");
+    const need = await populateNeed(Need.findById(req.params.id));
 
     if (!need) return res.status(404).json({ status: "fail", message: "Need not found." });
 
@@ -175,11 +176,7 @@ exports.transmitNeed = async (req, res, next) => {
     need.transmittedAt = new Date();
     await need.save();
 
-    const populated = await Need.findById(need._id)
-      .populate("hospital")
-      .populate("createdBy", "name email role")
-      .populate("transmittedBy", "name email role")
-      .populate("plannedBy", "name email role");
+    const populated = await populateNeed(Need.findById(need._id));
 
     res.status(200).json({ status: "success", data: populated });
   } catch (err) {
@@ -217,11 +214,112 @@ exports.planNeed = async (req, res, next) => {
     need.plannedAt = new Date();
     await need.save();
 
-    const populated = await Need.findById(need._id)
-      .populate("hospital")
-      .populate("createdBy", "name email role")
-      .populate("transmittedBy", "name email role")
-      .populate("plannedBy", "name email role");
+    const populated = await populateNeed(Need.findById(need._id));
+
+    res.status(200).json({ status: "success", data: populated });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Fulfill (dispense) a need from the pharmacist's own hospital stock
+// @route   PATCH /api/needs/:id/fulfill
+// @access  Admin, Pharmacien (own hospital)
+exports.fulfillNeed = async (req, res, next) => {
+  try {
+    if (!["admin", "pharmacien"].includes(req.user.role)) {
+      return res.status(403).json({ status: "fail", message: "You do not have permission to fulfill needs." });
+    }
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ status: "fail", message: "Invalid need ID." });
+    }
+
+    const need = await Need.findById(req.params.id);
+    if (!need) return res.status(404).json({ status: "fail", message: "Need not found." });
+
+    const needHospital = need.hospital._id ? need.hospital._id.toString() : need.hospital.toString();
+    const scope = resolveHospitalScope(req, needHospital);
+    if (scope.error) return res.status(scope.error.status).json({ status: "fail", message: scope.error.message });
+
+    if (need.status !== "Déclaré") {
+      return res.status(400).json({
+        status: "fail",
+        message: `Only Déclaré needs can be fulfilled (current: ${need.status}).`,
+      });
+    }
+
+    const qty = req.body && req.body.quantity !== undefined ? Number(req.body.quantity) : Number(need.quantity);
+    if (!Number.isFinite(qty) || qty <= 0 || qty > Number(need.quantity)) {
+      return res.status(400).json({ status: "fail", message: "Quantity must be between 1 and the requested need quantity." });
+    }
+
+    const drug = await Drug.findOne({
+      dci: new RegExp(`^${escapeRegex(need.dci)}$`, "i"),
+      dosage: new RegExp(`^${escapeRegex(need.dosage)}$`, "i"),
+    });
+    if (!drug) {
+      return res.status(404).json({
+        status: "fail",
+        message: "No drug in the catalog matches this need's DCI and dosage.",
+      });
+    }
+
+    let lot;
+    if (req.body && req.body.lot) {
+      if (!isValidId(req.body.lot)) {
+        return res.status(400).json({ status: "fail", message: "Invalid lot ID." });
+      }
+      lot = await Lot.findOne({ _id: req.body.lot, hospital: needHospital, drug: drug._id });
+      if (!lot) {
+        return res.status(404).json({ status: "fail", message: "Lot not found in your hospital stock for this drug." });
+      }
+    } else {
+      // Earliest expiry first (FEFO) among lots with enough quantity.
+      const lots = await Lot.find({ hospital: needHospital, drug: drug._id, quantity: { $gte: qty } })
+        .sort({ expiryDate: 1 });
+      lot = lots[0];
+    }
+    if (!lot) {
+      return res.status(409).json({
+        status: "fail",
+        message: "Insufficient stock in your hospital to fulfill this need. Transmit it to the PCH instead.",
+      });
+    }
+
+    // Atomically deduct without a MongoDB transaction (consistent with stock movements/transfers).
+    const updatedLot = await Lot.findOneAndUpdate(
+      { _id: lot._id, hospital: needHospital, drug: drug._id, quantity: { $gte: qty } },
+      { $inc: { quantity: -qty } },
+      { returnDocument: "after", runValidators: true }
+    );
+    if (!updatedLot) {
+      return res.status(409).json({ status: "fail", message: "Insufficient stock (concurrent modification). Please retry." });
+    }
+
+    await Stock.updateOne(
+      { drug: drug._id, hospital: needHospital },
+      { $setOnInsert: { drug: drug._id, hospital: needHospital, monthlyConsumption: 0 } },
+      { upsert: true }
+    );
+    await StockMovement.create({
+      drug: drug._id,
+      hospital: needHospital,
+      lot: lot._id,
+      type: "OUT",
+      quantity: qty,
+      reason: `Need ${need._id.toString()} dispensed to oncology`,
+      performedBy: req.user._id,
+      movementDate: new Date(),
+    });
+
+    need.status = "Livré";
+    need.fulfilledBy = req.user._id;
+    need.fulfilledAt = new Date();
+    need.fulfilledQuantity = qty;
+    need.fulfilledLot = lot._id;
+    await need.save();
+
+    const populated = await populateNeed(Need.findById(need._id));
 
     res.status(200).json({ status: "success", data: populated });
   } catch (err) {

@@ -2,6 +2,7 @@ const express = require("express");
 const {
   getHospitals,
   getHospital,
+  getPchDepot,
   createHospital,
   updateHospital,
   deleteHospital,
@@ -22,6 +23,7 @@ router
   .route("/")
   .get(restrictTo("admin", "pharmacien", "oncologue", "pch", "administration"), getHospitals)
   .post(restrictTo("admin"), createHospitalValidator, createHospital);
+router.get("/pch-depot", restrictTo("admin", "pharmacien", "oncologue", "pch", "administration"), getPchDepot);
 router
   .route("/:id")
   .get(restrictTo("admin", "pharmacien", "oncologue", "pch", "administration"), hospitalIdValidator, getHospital)

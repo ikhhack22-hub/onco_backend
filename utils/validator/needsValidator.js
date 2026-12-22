@@ -1,7 +1,7 @@
 const { body, param, query } = require("express-validator");
 const { validatorMiddleware } = require("./validatorMiddleware");
 
-const STATUSES = ["Déclaré", "Transmis à la PCH", "Planifié"];
+const STATUSES = ["Déclaré", "Transmis à la PCH", "Planifié", "Livré"];
 
 exports.createNeedValidator = [
   body("hospital").optional().isMongoId().withMessage("Hospital must be a valid ID."),
@@ -42,5 +42,12 @@ exports.planNeedValidator = [
   param("id").isMongoId().withMessage("Invalid need ID."),
   body("plannedDate").notEmpty().withMessage("plannedDate is required.").isISO8601()
     .withMessage("plannedDate must be a valid date."),
+  validatorMiddleware,
+];
+
+exports.fulfillNeedValidator = [
+  param("id").isMongoId().withMessage("Invalid need ID."),
+  body("lot").optional().isMongoId().withMessage("Lot must be a valid ID."),
+  body("quantity").optional().isInt({ min: 1 }).withMessage("Quantity must be an integer >= 1."),
   validatorMiddleware,
 ];

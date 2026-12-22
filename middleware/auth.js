@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/usersModel");
+const { ensurePchDepot } = require("../utils/pchDepot");
 
 // Protect routes - require valid JWT
 exports.protect = async (req, res, next) => {
@@ -24,6 +25,18 @@ exports.protect = async (req, res, next) => {
         status: "fail",
         message: "The user belonging to this token no longer exists.",
       });
+    }
+
+    // PCH users always own the central depot, never a care facility.
+    if (currentUser.role === "pch") {
+      const depot = await ensurePchDepot();
+      if (
+        !currentUser.hospital ||
+        currentUser.hospital.toString() !== depot._id.toString()
+      ) {
+        currentUser.hospital = depot._id;
+        await currentUser.save();
+      }
     }
 
     req.user = currentUser;

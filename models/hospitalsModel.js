@@ -45,6 +45,15 @@ const hospitalSchema = new mongoose.Schema(
       type: Number,
       default: null,
     },
+    // Marks the dedicated central depot owned by the PCH (not a care facility).
+    isPchDepot: {
+      type: Boolean,
+      default: false,
+      index: {
+        unique: true,
+        partialFilterExpression: { isPchDepot: true },
+      },
+    },
   },
   { timestamps: true }
 );

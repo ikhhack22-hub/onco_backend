@@ -5,16 +5,15 @@ const Hospital = require("../models/hospitalsModel");
 const Lot = require("../models/lotsModel");
 const Stock = require("../models/stocksModel");
 const StockMovement = require("../models/stockMovementModel");
+const {
+  OWN_STOCK_ROLES,
+  NATIONAL_READ_ROLES,
+  getOwnHospitalId,
+  missingOwnHospitalMessage,
+  assertCanManage,
+} = require("../utils/stockScope");
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
-
-const getOwnHospitalId = (req) => {
-  const h = req.user && req.user.hospital;
-  if (!h) return null;
-  return h._id ? h._id.toString() : h.toString();
-};
-
-const NATIONAL_READ_ROLES = ["admin", "administration", "pch"];
 
 const isParticipant = (transfer, hospitalId) => {
   if (!hospitalId) return false;
@@ -24,9 +23,9 @@ const isParticipant = (transfer, hospitalId) => {
 };
 
 const resolveScope = (req) => {
-  if (req.user.role === "pharmacien") {
+  if (OWN_STOCK_ROLES.includes(req.user.role)) {
     const own = getOwnHospitalId(req);
-    if (!own) return { error: { status: 403, message: "Pharmacist has no assigned hospital." } };
+    if (!own) return { error: { status: 403, message: missingOwnHospitalMessage(req.user.role) } };
     return { hospital: own, scoped: true };
   }
   if (req.user.role === "oncologue") {
@@ -38,11 +37,6 @@ const resolveScope = (req) => {
     return { hospital: null, scoped: false };
   }
   return { error: { status: 403, message: "Access denied." } };
-};
-
-const assertCanManage = (req) => {
-  if (["admin", "pharmacien"].includes(req.user.role)) return null;
-  return { status: 403, message: "You do not have permission to perform this action." };
 };
 
 const populateTransfer = (query) =>
@@ -64,7 +58,7 @@ const getId = (val) => (val && val._id ? val._id.toString() : val ? val.toString
 
 // @desc    Create transfer (request/proposal)
 // @route   POST /api/transfers
-// @access  Admin, Pharmacien (own hospital must be participant)
+// @access  Admin, Pharmacien (own hospital), PCH (central depot) - own stock must be participant
 exports.createTransfer = async (req, res, next) => {
   try {
     const permErr = assertCanManage(req);
@@ -98,14 +92,14 @@ exports.createTransfer = async (req, res, next) => {
       return res.status(400).json({ status: "fail", message: "Initial status must be PENDING or PROPOSED." });
     }
 
-    // Pharmacist must belong to one of the involved hospitals
-    if (req.user.role === "pharmacien") {
+    // Own-stock roles must have their hospital / central depot involved
+    if (OWN_STOCK_ROLES.includes(req.user.role)) {
       const own = getOwnHospitalId(req);
-      if (!own) return res.status(403).json({ status: "fail", message: "Pharmacist has no assigned hospital." });
+      if (!own) return res.status(403).json({ status: "fail", message: missingOwnHospitalMessage(req.user.role) });
       if (fromHospital.toString() !== own && toHospital.toString() !== own) {
         return res.status(403).json({
           status: "fail",
-          message: "Access denied: pharmacist can only create transfers involving their assigned hospital.",
+          message: "Access denied: you can only create transfers involving your own stock.",
         });
       }
     }
@@ -161,7 +155,7 @@ exports.createTransfer = async (req, res, next) => {
 
 // @desc    Get all transfers
 // @route   GET /api/transfers
-// @access  Admin, Pharmacien (own hospital), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien (own hospital), PCH (central depot), Oncologue (relevant), Administration (read)
 exports.getTransfers = async (req, res, next) => {
   try {
     const scope = resolveScope(req);
@@ -201,7 +195,7 @@ exports.getTransfers = async (req, res, next) => {
 
 // @desc    Get one transfer
 // @route   GET /api/transfers/:id
-// @access  Admin, Pharmacien (participant), Oncologue (relevant), PCH, Administration
+// @access  Admin (national), Pharmacien/PCH (own stock participant), Oncologue (relevant), Administration (read)
 exports.getTransfer = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) {
@@ -226,9 +220,10 @@ exports.getTransfer = async (req, res, next) => {
 const ensureManageAccess = (req, transfer) => {
   const permErr = assertCanManage(req);
   if (permErr) return permErr;
-  if (req.user.role === "pharmacien") {
+  if (OWN_STOCK_ROLES.includes(req.user.role)) {
     const own = getOwnHospitalId(req);
-    if (!own || !isParticipant(transfer, own)) {
+    if (!own) return { status: 403, message: missingOwnHospitalMessage(req.user.role) };
+    if (!isParticipant(transfer, own)) {
       return { status: 403, message: "Access denied for this transfer." };
     }
   }
@@ -237,7 +232,7 @@ const ensureManageAccess = (req, transfer) => {
 
 // @desc    Validate transfer (PENDING/PROPOSED -> VALIDATED)
 // @route   PATCH /api/transfers/:id/validate
-// @access  Admin, Pharmacien (participant)
+// @access  Admin, Pharmacien (participant), PCH (own depot participant)
 exports.validateTransfer = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ status: "fail", message: "Invalid transfer ID." });
@@ -269,7 +264,7 @@ exports.validateTransfer = async (req, res, next) => {
 
 // @desc    Dispatch transfer (VALIDATED -> IN_TRANSIT) and deduct source inventory
 // @route   PATCH /api/transfers/:id/dispatch
-// @access  Admin, Pharmacien (source hospital only)
+// @access  Admin, Pharmacien (source hospital only), PCH (central depot as source only)
 exports.dispatchTransfer = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ status: "fail", message: "Invalid transfer ID." });
@@ -281,11 +276,12 @@ exports.dispatchTransfer = async (req, res, next) => {
     const accessErr = ensureManageAccess(req, existing);
     if (accessErr) return res.status(accessErr.status).json({ status: "fail", message: accessErr.message });
 
-    // Only source hospital pharmacist (or admin) can dispatch
-    if (req.user.role === "pharmacien") {
+    // Only the source hospital / central depot owner (or admin) can dispatch
+    if (OWN_STOCK_ROLES.includes(req.user.role)) {
       const own = getOwnHospitalId(req);
+      if (!own) return res.status(403).json({ status: "fail", message: missingOwnHospitalMessage(req.user.role) });
       if (getId(existing.fromHospital) !== own) {
-        return res.status(403).json({ status: "fail", message: "Only the source hospital pharmacist can dispatch this transfer." });
+        return res.status(403).json({ status: "fail", message: "Only the source stock owner can dispatch this transfer." });
       }
     }
 
@@ -381,7 +377,7 @@ exports.dispatchTransfer = async (req, res, next) => {
 
 // @desc    Cancel transfer
 // @route   PATCH /api/transfers/:id/cancel
-// @access  Admin, Pharmacien (participant hospital)
+// @access  Admin, Pharmacien/PCH (own stock participant)
 exports.cancelTransfer = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ status: "fail", message: "Invalid transfer ID." });
@@ -423,7 +419,7 @@ exports.cancelTransfer = async (req, res, next) => {
 
 // @desc    Confirm receipt and complete transfer (add destination inventory)
 // @route   PATCH /api/transfers/:id/receive
-// @access  Admin, Pharmacien (destination hospital only)
+// @access  Admin, Pharmacien (destination hospital only), PCH (central depot as destination only)
 exports.receiveTransfer = async (req, res, next) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ status: "fail", message: "Invalid transfer ID." });
@@ -435,11 +431,12 @@ exports.receiveTransfer = async (req, res, next) => {
     const accessErr = ensureManageAccess(req, existing);
     if (accessErr) return res.status(accessErr.status).json({ status: "fail", message: accessErr.message });
 
-    // Only destination hospital pharmacist (or admin) can confirm receipt
-    if (req.user.role === "pharmacien") {
+    // Only the destination stock owner (or admin) can confirm receipt
+    if (OWN_STOCK_ROLES.includes(req.user.role)) {
       const own = getOwnHospitalId(req);
+      if (!own) return res.status(403).json({ status: "fail", message: missingOwnHospitalMessage(req.user.role) });
       if (getId(existing.toHospital) !== own) {
-        return res.status(403).json({ status: "fail", message: "Only the destination hospital pharmacist can confirm receipt." });
+        return res.status(403).json({ status: "fail", message: "Only the destination stock owner can confirm receipt." });
       }
     }
 
