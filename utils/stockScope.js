@@ -1,22 +1,43 @@
 // Shared stock ownership/visibility rules.
 // - pharmacien: strictly their assigned hospital (from JWT)
-// - pch: strictly the central PCH depot assigned to their account (from JWT)
+// - pch: owns the central PCH depot (system-provisioned), not a care hospital
 // - oncologue: their assigned hospital when available (read-only stock info)
 // - admin / administration: national visibility
 const OWN_STOCK_ROLES = ["pharmacien", "pch"];
 const NATIONAL_READ_ROLES = ["admin", "administration"];
 const MANAGE_STOCK_ROLES = ["admin", "pharmacien", "pch"];
+let pchDepotId = null;
+
+const setPchDepotId = (id) => {
+  pchDepotId = id ? (id._id ? id._id.toString() : id.toString()) : null;
+  return pchDepotId;
+};
+
+const getPchDepotId = () => pchDepotId;
 
 const getOwnHospitalId = (req) => {
-  const h = req.user && req.user.hospital;
+  const u = req.user;
+  if (!u) return null;
+  // PCH owns the central depot but does not belong to a care hospital.
+  if (u.role === "pch") {
+    if (req && req.pchDepotId) return req.pchDepotId.toString();
+    if (getPchDepotId()) return getPchDepotId();
+    const fromUser = u.pchDepot || (u.hospital && u.hospital.isPchDepot ? u.hospital : null);
+    if (fromUser) return fromUser._id ? fromUser._id.toString() : fromUser.toString();
+    // Legacy fallback: older PCH accounts stored depot id in hospital before
+    // PCH was detached from care-hospital affiliation. Treat as depot scope only.
+    const legacy = u.hospital;
+    return legacy ? (legacy._id ? legacy._id.toString() : legacy.toString()) : null;
+  }
+  const h = u.hospital;
   if (!h) return null;
   return h._id ? h._id.toString() : h.toString();
 };
 
 const missingOwnHospitalMessage = (role) =>
   role === "pch"
-    ? "PCH has no assigned central depot."
-    : "Pharmacist has no assigned hospital.";
+    ? "PCH central depot is unavailable."
+    : "User has no assigned hospital.";
 
 const resolveHospitalScope = (req, requestedHospital) => {
   const role = req.user && req.user.role;
@@ -93,4 +114,6 @@ module.exports = {
   assertCanManage,
   requireOwnHospital,
   forceOwnHospital,
+  setPchDepotId,
+  getPchDepotId,
 };

@@ -19,19 +19,23 @@ const populateNeed = (query) =>
     .populate("plannedBy", "name email role")
     .populate("fulfilledBy", "name email role");
 
-const getOwnHospitalId = (req) => {
-  const h = req.user && req.user.hospital;
-  if (!h) return null;
-  return h._id ? h._id.toString() : h.toString();
+const { getOwnHospitalId } = require("../utils/stockScope");
+
+const normalizeRequestedHospital = (requestedHospital) => {
+  if (requestedHospital === undefined || requestedHospital === null) return null;
+  const v = String(requestedHospital).trim();
+  if (!v || v === "all") return null;
+  return v;
 };
 
 const resolveHospitalScope = (req, requestedHospital) => {
+  const requested = normalizeRequestedHospital(requestedHospital);
   if (req.user.role === "pharmacien") {
     const own = getOwnHospitalId(req);
     if (!own) {
       return { error: { status: 403, message: "User has no assigned hospital." } };
     }
-    if (requestedHospital && requestedHospital.toString() !== own) {
+    if (requested && requested.toString() !== own) {
       return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
     }
     return { hospital: own };
@@ -40,17 +44,18 @@ const resolveHospitalScope = (req, requestedHospital) => {
   if (req.user.role === "oncologue") {
     const own = getOwnHospitalId(req);
     if (own) {
-      if (requestedHospital && requestedHospital.toString() !== own) {
+      if (requested && requested.toString() !== own) {
         return { error: { status: 403, message: "Access denied: you can only access your assigned hospital." } };
       }
       return { hospital: own };
     }
-    // No assigned hospital: allow reading with an optional explicit filter (same as lots/stocks/transfers/stats).
-    return { hospital: requestedHospital || null };
+    // No assigned hospital: allow reading with an optional explicit filter.
+    return { hospital: requested };
   }
 
+  // PCH/admin/administration: national visibility (PCH is depot owner, not a care hospital).
   if (["admin", "pch", "administration"].includes(req.user.role)) {
-    return { hospital: requestedHospital || null };
+    return { hospital: requested };
   }
 
   return { error: { status: 403, message: "Access denied." } };

@@ -49,11 +49,12 @@ exports.login = async (req, res, next) => {
       });
     }
 
-    // PCH users always own the central depot before returning the session user.
+    // PCH owns the central depot but does not belong to a care hospital.
+    let pchDepot = null;
     if (user.role === "pch") {
-      const depot = await ensurePchDepot();
-      if (!user.hospital || user.hospital._id.toString() !== depot._id.toString()) {
-        user.hospital = depot;
+      pchDepot = await ensurePchDepot();
+      if (user.hospital) {
+        user.hospital = null;
         await user.save();
       }
     }
@@ -64,7 +65,7 @@ exports.login = async (req, res, next) => {
       status: "success",
       token,
       data: {
-        user: safeUser(user),
+        user: { ...safeUser(user), ...(pchDepot ? { pchDepot: { _id: pchDepot._id, name: pchDepot.name, isPchDepot: true } } : {}) },
       },
     });
   } catch (err) {
@@ -78,9 +79,16 @@ exports.login = async (req, res, next) => {
 exports.getMe = async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id).populate("hospital", "name city kind isPchDepot");
+    let pchDepot = null;
+    if (user.role === "pch") {
+      const depot = await ensurePchDepot();
+      pchDepot = { _id: depot._id, name: depot.name, isPchDepot: true };
+      // keep user detached from care hospital
+      if (user.hospital) { user.hospital = null; await user.save(); }
+    }
     res.status(200).json({
       status: "success",
-      data: { user: safeUser(user) },
+      data: { user: { ...safeUser(user), ...(pchDepot ? { pchDepot } : {}) } },
     });
   } catch (err) {
     next(err);
@@ -112,9 +120,16 @@ exports.createUser = async (req, res, next) => {
     const hashedPassword = await bcrypt.hash(password, 10);
     const finalRole = role || "pharmacien";
 
-    // PCH users always own the dedicated central depot, never a care facility.
-    const assignedHospital =
-      finalRole === "pch" ? (await ensurePchDepot())._id : (hospital || null);
+    // PCH users own the central depot for stock but must NOT belong to a care hospital.
+    let pchDepot = null;
+    if (finalRole === "pch") {
+      pchDepot = await ensurePchDepot();
+    } else if (["pharmacien", "oncologue"].includes(finalRole)) {
+      if (!hospital) {
+        return res.status(400).json({ status: "fail", message: "hospital is required for pharmacien/oncologue." });
+      }
+    }
+    const assignedHospital = finalRole === "pch" ? null : (hospital || null);
 
     const user = await User.create({
       name,
@@ -127,7 +142,7 @@ exports.createUser = async (req, res, next) => {
     res.status(201).json({
       status: "success",
       data: {
-        user: safeUser(user),
+        user: { ...safeUser(user), ...(pchDepot ? { pchDepot: { _id: pchDepot._id, name: pchDepot.name, isPchDepot: true } } : {}) },
       },
     });
   } catch (err) {
@@ -171,12 +186,14 @@ exports.updateUser = async (req, res, next) => {
     if (name !== undefined) updates.name = name;
     if (email !== undefined) updates.email = email;
     if (role !== undefined) updates.role = role;
+    let pchDepot = null;
     if (nextRole === "pch") {
-      updates.hospital = (await ensurePchDepot())._id;
+      pchDepot = await ensurePchDepot();
+      updates.hospital = null; // PCH does not belong to a care hospital
     } else if (hospital !== undefined) {
       updates.hospital = hospital || null;
     } else if (existing.role === "pch") {
-      // No longer PCH: detach from the central depot unless another hospital was given.
+      // No longer PCH: ensure detached.
       updates.hospital = null;
     }
     if (password) {
@@ -198,7 +215,7 @@ exports.updateUser = async (req, res, next) => {
     res.status(200).json({
       status: "success",
       data: {
-        user: safeUser(user),
+        user: { ...safeUser(user), ...(pchDepot ? { pchDepot: { _id: pchDepot._id, name: pchDepot.name, isPchDepot: true } } : {}) },
       },
     });
   } catch (err) {

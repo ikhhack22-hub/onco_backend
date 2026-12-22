@@ -27,15 +27,15 @@ exports.protect = async (req, res, next) => {
       });
     }
 
-    // PCH users always own the central depot, never a care facility.
+    // PCH users own the central depot for stock, but do not belong to a care hospital.
     if (currentUser.role === "pch") {
       const depot = await ensurePchDepot();
-      if (
-        !currentUser.hospital ||
-        currentUser.hospital.toString() !== depot._id.toString()
-      ) {
-        currentUser.hospital = depot._id;
-        await currentUser.save();
+      req.pchDepotId = depot ? depot._id.toString() : null;
+      req.pchDepot = depot;
+      // Detach any legacy care-hospital assignment (keep user doc clean).
+      if (currentUser.hospital) {
+        await User.updateOne({ _id: currentUser._id }, { $set: { hospital: null } });
+        currentUser.hospital = null;
       }
     }
 
